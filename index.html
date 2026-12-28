@@ -143,6 +143,10 @@
       const c = document.getElementById("c"),
         g = c.getContext("2d"),
         keys = {};
+      const FOE_HP = 3;
+      const MY_HP = 100;
+      const BOMB_COST = 70;
+      const BOMB_R = 80;
       const walls = [
         [80, 80, 100, 30],
         [300, 80, 100, 30],
@@ -156,17 +160,17 @@
         ArrowLeft: [-1, 0],
         ArrowRight: [1, 0],
       };
-      let me, foes, shots, score, lives, spawn, over;
+      let me, foes, shots, score, spawn, over;
       let booms = [],
         bombs = [],
         aim = null,
         aiming = false;
       function armBomb() {
-        if (!over && !(me.bcd > 0) && me.mana >= 100) aiming = !aiming;
+        if (!over && !(me.bcd > 0) && me.mana >= BOMB_COST) aiming = !aiming;
       }
       function throwBomb() {
-        if (over || me.bcd > 0 || me.mana < 100) return;
-        me.mana -= 100;
+        if (over || me.bcd > 0 || me.mana < BOMB_COST) return;
+        me.mana -= BOMB_COST;
         me.bcd = 300;
         const clamp = (v) => Math.max(10, Math.min(470, v));
         bombs.push({
@@ -209,11 +213,19 @@
         booms = [];
         bombs = [];
         aiming = false;
-        me = { x: 240, y: 440, d: [0, -1], cd: 0, rapid: 0, mana: 150, bcd: 0 };
+        me = {
+          x: 240,
+          y: 440,
+          d: [0, -1],
+          cd: 0,
+          rapid: 0,
+          mana: 150,
+          bcd: 0,
+          hp: MY_HP,
+        };
         foes = [];
         shots = [];
         score = 0;
-        lives = 3;
         spawn = 0;
         over = false;
       }
@@ -257,14 +269,16 @@
         bombs = bombs.filter((b) => {
           if (--b.t > 0) return true;
           boom(b.x, b.y, "#555");
-          for (let i = 0; i < 10; i++)
+          for (let i = 0; i < 4; i++)
             boom(
-              b.x + (Math.random() - 0.5) * 260,
-              b.y + (Math.random() - 0.5) * 260,
+              b.x + (Math.random() - 0.5) * BOMB_R,
+              b.y + (Math.random() - 0.5) * BOMB_R,
               "#555",
             );
           foes = foes.filter((f) => {
-            if (Math.hypot(f.x - b.x, f.y - b.y) > 190) return true;
+            if (Math.hypot(f.x - b.x, f.y - b.y) > BOMB_R) return true;
+            f.hp -= FOE_HP / 2;
+            if (f.hp > 0) return true;
             boom(f.x, f.y, "#b23b2e");
             score += 10;
             return false;
@@ -286,20 +300,18 @@
               });
             break;
           }
+        if (me.rapid && me.mana < 20) me.rapid = false;
         if (me.cd > 0) me.cd--;
-        else if (keys.Space || me.want || me.rapid > 0) {
+        else if (keys.Space || me.want || me.auto || me.rapid > 0) {
           fire(me, true);
           me.want = false;
-          if (me.rapid) me.mana -= 0.2;
+          if (me.rapid) me.mana -= 20;
         }
         me.mana = Math.min(150, me.mana + 0.15);
-        if (me.mana < 0.2) {
-          me.rapid = false;
-        }
         if (--spawn <= 0 && foes.length < 4 && score / 10 + foes.length < 10) {
           const x = [30, 240, 450][(Math.random() * 3) | 0];
           if (Math.hypot(x - me.x, 30 - me.y) > 80)
-            foes.push({ x, y: 30, d: [0, 1], cd: 60 });
+            foes.push({ x, y: 30, d: [0, 1], cd: 60, hp: FOE_HP });
           spawn = 100;
         }
         for (const f of foes) {
@@ -318,38 +330,46 @@
               (f) => Math.hypot(f.x - s.x, f.y - s.y) < 17,
             );
             if (i >= 0) {
-              boom(foes[i].x, foes[i].y, "#b23b2e");
-              foes.splice(i, 1);
-              score += 10;
+              const f = foes[i];
+              if (--f.hp <= 0) {
+                boom(f.x, f.y, "#b23b2e");
+                foes.splice(i, 1);
+                score += 10;
+              } else {
+                for (let j = 0; j < 8; j++)
+                  booms.push({
+                    x: s.x,
+                    y: s.y - 7,
+                    vx: Math.random() * 4 - 2,
+                    vy: Math.random() * 4 - 2,
+                    life: 16,
+                  });
+              }
               return false;
             }
           } else if (Math.hypot(me.x - s.x, me.y - s.y) < 17) {
-            boom(me.x, me.y, "#3f6b34");
-            if (--lives <= 0) over = true;
-            else {
-              me.x = 240;
-              me.y = 440;
-              me.d = [0, -1];
+            me.hp = Math.max(0, me.hp - 20);
+            if (me.hp <= 0) {
+              boom(me.x, me.y, "#3f6b34");
+              over = true;
             }
             return false;
           }
           return true;
         });
-        for (let i = foes.length - 1; i >= 0 && lives > 0; i--) {
+        for (let i = foes.length - 1; i >= 0 && me.hp > 0; i--) {
           const f = foes[i];
           if (Math.hypot(f.x - me.x, f.y - me.y) >= 30) continue;
           boom(f.x, f.y, "#b23b2e");
-          boom(me.x, me.y, "#3f6b34");
           foes.splice(i, 1);
           score += 10;
-          if (--lives <= 0) over = true;
-          else {
-            me.x = 240;
-            me.y = 440;
-            me.d = [0, -1];
+          me.hp = Math.max(0, me.hp - 40);
+          if (me.hp <= 0) {
+            boom(me.x, me.y, "#3f6b34");
+            over = true;
           }
         }
-        if (score >= 100 && lives > 0) over = true;
+        if (score >= 100 && me.hp > 0) over = true;
       }
       function tank(t, color) {
         g.fillStyle = "rgba(0,0,0,.3)";
@@ -411,8 +431,26 @@
         grass(0, 480, performance.now() / 1000);
         g.fillStyle = "#8a4b32";
         walls.forEach((w) => g.fillRect(...w));
-        if (lives > 0) tank(me, "#3f6b34");
+        if (me.hp > 0) tank(me, "#3f6b34");
         foes.forEach((f) => tank(f, "#b23b2e"));
+        foes.forEach((f) => {
+          const x = f.x - 18,
+            y = Math.max(2, f.y - 42);
+          g.fillStyle = "#111";
+          g.fillRect(x, y, 36, 7);
+          g.fillStyle =
+            f.hp === FOE_HP ? "#4cd137" : f.hp > 1 ? "#ffd23f" : "#ff4136";
+          g.fillRect(x + 1, y + 1, (34 * f.hp) / FOE_HP, 5);
+        });
+        if (me.hp > 0) {
+          const x = me.x - 20,
+            y = Math.max(2, me.y - 42);
+          g.fillStyle = "#111";
+          g.fillRect(x, y, 40, 7);
+          g.fillStyle =
+            me.hp > 60 ? "#4cd137" : me.hp > 30 ? "#ffd23f" : "#ff4136";
+          g.fillRect(x + 1, y + 1, (38 * me.hp) / MY_HP, 5);
+        }
         g.fillStyle = "#111";
         shots.forEach((s) => g.fillRect(s.x - 3, s.y - 3, 6, 6));
         bombs.forEach((b) => {
@@ -422,7 +460,7 @@
           g.strokeStyle = "#b00";
           g.lineWidth = 2;
           g.beginPath();
-          g.arc(b.x, b.y, 190, 0, 7);
+          g.arc(b.x, b.y, BOMB_R, 0, 7);
           g.stroke();
           g.fillStyle = "#111";
           g.beginPath();
@@ -436,7 +474,7 @@
           g.strokeStyle = "#b00";
           g.lineWidth = 2;
           g.beginPath();
-          g.arc(aim.x, aim.y, 190, 0, 7);
+          g.arc(aim.x, aim.y, BOMB_R, 0, 7);
           g.stroke();
           g.beginPath();
           g.arc(aim.x, aim.y, 6, 0, 7);
@@ -488,10 +526,10 @@
           "E Bom",
           me.bcd > 0
             ? Math.ceil(me.bcd / 60) + "s"
-            : me.mana < 100
+            : me.mana < BOMB_COST
               ? "thiếu"
               : "OK",
-          !(me.bcd > 0) && me.mana >= 100,
+          !(me.bcd > 0) && me.mana >= BOMB_COST,
         );
         skill(230, "Q Liên", me.rapid ? "BẬT" : "TẮT", !!me.rapid);
         g.restore();
@@ -502,7 +540,7 @@
           g.font = "bold 32px system-ui";
           g.textAlign = "center";
           g.fillText(
-            (lives > 0 ? "Bạn thắng! Điểm: " : "Thua rồi! Điểm: ") + score,
+            (me.hp > 0 ? "Bạn thắng! Điểm: " : "Thua rồi! Điểm: ") + score,
             240,
             245,
           );
@@ -512,18 +550,20 @@
           score +
           "   Còn địch: " +
           (10 - score / 10) +
-          "   Mạng: " +
-          lives +
+          "   Máu: " +
+          me.hp +
           "   Mana: " +
           Math.floor(me.mana) +
           "   Bom (E): " +
           (me.bcd > 0
             ? "chờ " + Math.ceil(me.bcd / 60) + "s"
-            : me.mana < 100
+            : me.mana < BOMB_COST
               ? "thiếu mana"
               : "sẵn sàng") +
           "   Liên đạn (Q): " +
-          (me.rapid ? "BẬT" : "TẮT");
+          (me.rapid ? "BẬT" : "TẮT") +
+          "   Tự bắn (chuột phải): " +
+          (me.auto ? "BẬT" : "TẮT");
       }
       const wasd = {
         KeyW: "ArrowUp",
@@ -581,6 +621,9 @@
           throwBomb();
           aiming = false;
         } else me.want = true;
+      };
+      c.onmousedown = (e) => {
+        if (e.button === 2 && started && !over) me.auto = !me.auto;
       };
       let started = false,
         shake = 0;
