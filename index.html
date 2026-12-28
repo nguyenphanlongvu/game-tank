@@ -124,6 +124,98 @@
       canvas {
         width: min(100%, 480px, max(260px, 100dvh - 310px));
       }
+      /* Điện thoại */
+      canvas {
+        box-sizing: border-box;
+        width: min(100%, 480px, max(240px, 100dvh - 300px));
+      }
+      #hud {
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+      canvas + div {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+      canvas + div button {
+        font-size: 14px;
+      }
+      [data-k="KeyQ"] {
+        grid-area: 1/4;
+      }
+      [data-k="KeyE"] {
+        grid-area: 1/5;
+      }
+      [data-k="Auto"] {
+        grid-area: 2/4;
+      }
+      canvas + div [data-k="Space"] {
+        grid-area: 2/5;
+        border-radius: 6px;
+        font-size: 16px;
+      }
+      [data-k="Fire"] {
+        grid-area: 3/4/4/6;
+      }
+      @media (pointer: coarse) {
+        h1,
+        h1 ~ p:last-of-type {
+          display: none;
+        }
+        #hud {
+          display: block;
+          margin-top: 0;
+        }
+      }
+      @media (orientation: landscape) and (max-height: 500px) {
+        body {
+          display: grid;
+          grid-template-columns: auto minmax(0, 340px);
+          grid-template-rows: auto auto auto;
+          justify-content: center;
+          align-content: center;
+          column-gap: 12px;
+          padding: 6px;
+        }
+        h1,
+        body > p:last-of-type {
+          display: none;
+        }
+        canvas {
+          grid-area: 1/1/4/2;
+          width: min(100dvh - 16px, 55vw);
+        }
+        #hud {
+          grid-area: 1/2;
+        }
+        canvas + div {
+          grid-area: 2/2;
+          width: 100%;
+        }
+        #again {
+          grid-area: 3/2;
+          justify-self: center;
+        }
+      }
+      #joy {
+        grid-area: 1/1/4/4;
+        place-self: center;
+        width: min(100%, 160px);
+        aspect-ratio: 1;
+        border: 3px solid var(--ink);
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        touch-action: none;
+        cursor: pointer;
+      }
+      #knob {
+        width: 42%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: var(--ink);
+        opacity: 0.8;
+        pointer-events: none;
+      }
     </style>
   </head>
   <body>
@@ -131,21 +223,24 @@
     <p id="hud"></p>
     <canvas id="c" width="480" height="480"></canvas>
     <div>
-      <button data-k="ArrowLeft">◀</button><button data-k="ArrowUp">▲</button
-      ><button data-k="ArrowDown">▼</button
-      ><button data-k="ArrowRight">▶</button><button data-k="Space">Bắn</button
+      <div id="joy"><div id="knob"></div></div>
+      <button data-k="Space">Lửa</button><button data-k="Fire">Bắn</button
+      ><button data-k="Auto">Tự bắn</button
       ><button data-k="KeyQ">Liên đạn</button
       ><button data-k="KeyE">Ném bom</button>
     </div>
     <button id="again">Chơi lại</button>
-    <p>Máy tính: phím mũi tên hoặc W A S D để di chuyển, phím cách để bắn.</p>
+    <p>
+      Máy tính: phím mũi tên hoặc W A S D để di chuyển, giữ phím cách để khè
+      lửa. Chuột trái để bắn, chuột phải bật/tắt tự bắn.
+    </p>
     <script>
       const c = document.getElementById("c"),
         g = c.getContext("2d"),
         keys = {};
       const FOE_HP = 3;
       const MY_HP = 100;
-      const BOMB_COST = 70;
+      const BOMB_COST = 50;
       const BOMB_R = 80;
       const walls = [
         [80, 80, 100, 30],
@@ -285,24 +380,65 @@
           });
           return false;
         });
-        for (const k in dirs)
-          if (keys[k]) {
-            me.d = dirs[k];
-            move(me, 2.4);
-            if (Math.random() < 0.4)
-              booms.push({
-                x: me.x - me.d[0] * 18,
-                y: me.y - me.d[1] * 18,
-                vx: Math.random() - 0.5,
-                vy: Math.random() - 0.5,
-                life: 20,
-                dust: 1,
-              });
-            break;
-          }
+        let vx = stick.x,
+          vy = stick.y;
+        if (!vx && !vy) {
+          vx = !!keys.ArrowRight - !!keys.ArrowLeft;
+          vy = !!keys.ArrowDown - !!keys.ArrowUp;
+        }
+        const len = Math.hypot(vx, vy);
+        if (len) {
+          me.d = [vx / len, vy / len];
+          const nx = me.x + me.d[0] * 2.4,
+            ny = me.y + me.d[1] * 2.4;
+          if (free(nx, me.y, 15)) me.x = nx;
+          if (free(me.x, ny, 15)) me.y = ny;
+          if (Math.random() < 0.4)
+            booms.push({
+              x: me.x - me.d[0] * 18,
+              y: me.y - me.d[1] * 18,
+              vx: Math.random() - 0.5,
+              vy: Math.random() - 0.5,
+              life: 20,
+              dust: 1,
+            });
+        }
         if (me.rapid && me.mana < 20) me.rapid = false;
+        // Khè lửa: giữ phím cách
+        if (!keys.Space) me.empty = false;
+        else if (me.mana < 0.5) me.empty = true;
+        if (keys.Space && !me.empty) {
+          me.mana -= 0.5;
+          const [dx, dy] = me.d;
+          for (let i = 0; i < 3; i++) {
+            const side = (Math.random() - 0.5) * 2.4,
+              v = 4 + Math.random() * 2;
+            booms.push({
+              x: me.x + dx * 28,
+              y: me.y - 7 + dy * 28,
+              vx: dx * v - dy * side,
+              vy: dy * v + dx * side,
+              life: 20,
+            });
+          }
+          foes = foes.filter((f) => {
+            const ahead = (f.x - me.x) * dx + (f.y - me.y) * dy,
+              aside = Math.abs((f.x - me.x) * dy - (f.y - me.y) * dx);
+            if (ahead < 0 || ahead > 130 || aside > 15 + ahead * 0.35)
+              return true;
+            // tường chắn được lửa
+            for (let q = 0.1; q < 1; q += 0.1)
+              if (!free(me.x + (f.x - me.x) * q, me.y + (f.y - me.y) * q, 2))
+                return true;
+            f.hp -= 0.05;
+            if (f.hp > 0.001) return true;
+            boom(f.x, f.y, "#b23b2e");
+            score += 10;
+            return false;
+          });
+        }
         if (me.cd > 0) me.cd--;
-        else if (keys.Space || me.want || me.auto || me.rapid > 0) {
+        else if (keys.Fire || me.want || me.auto || me.rapid > 0) {
           fire(me, true);
           me.want = false;
           if (me.rapid) me.mana -= 20;
@@ -522,7 +658,7 @@
           g.fillText(text, x + 26, 466);
         };
         skill(
-          172,
+          362,
           "E Bom",
           me.bcd > 0
             ? Math.ceil(me.bcd / 60) + "s"
@@ -531,7 +667,7 @@
               : "OK",
           !(me.bcd > 0) && me.mana >= BOMB_COST,
         );
-        skill(230, "Q Liên", me.rapid ? "BẬT" : "TẮT", !!me.rapid);
+        skill(420, "Q Liên", me.rapid ? "BẬT" : "TẮT", !!me.rapid);
         g.restore();
         if (over) {
           g.fillStyle = "rgba(0,0,0,.65)";
@@ -546,25 +682,49 @@
           );
         }
         document.getElementById("hud").textContent =
-          "Điểm: " +
-          score +
-          "   Còn địch: " +
-          (10 - score / 10) +
-          "   Máu: " +
-          me.hp +
-          "   Mana: " +
-          Math.floor(me.mana) +
-          "   Bom (E): " +
-          (me.bcd > 0
-            ? "chờ " + Math.ceil(me.bcd / 60) + "s"
-            : me.mana < BOMB_COST
-              ? "thiếu mana"
-              : "sẵn sàng") +
-          "   Liên đạn (Q): " +
-          (me.rapid ? "BẬT" : "TẮT") +
-          "   Tự bắn (chuột phải): " +
-          (me.auto ? "BẬT" : "TẮT");
+          `Điểm ${score} | Địch ${10 - score / 10} | Máu ${me.hp} | Mana ${Math.floor(me.mana)}` +
+          (me.auto ? " | Tự bắn" : "");
       }
+      const stick = { x: 0, y: 0 },
+        joy = document.getElementById("joy"),
+        knob = document.getElementById("knob");
+      let joyId = null;
+      function steer(e) {
+        const r = joy.getBoundingClientRect(),
+          max = r.width / 2;
+        let x = (e.clientX - r.left - max) / max,
+          y = (e.clientY - r.top - max) / max;
+        const l = Math.hypot(x, y);
+        if (l > 1) {
+          x /= l;
+          y /= l;
+        }
+        knob.style.transform = `translate(${x * max * 0.6}px, ${y * max * 0.6}px)`;
+        // vùng chết ở giữa để xe không giật
+        stick.x = l > 0.2 ? x : 0;
+        stick.y = l > 0.2 ? y : 0;
+      }
+      function letGo() {
+        joyId = null;
+        stick.x = stick.y = 0;
+        knob.style.transform = "";
+      }
+      joy.onpointerdown = (e) => {
+        e.preventDefault();
+        joyId = e.pointerId;
+        joy.setPointerCapture(joyId);
+        steer(e);
+      };
+      joy.onpointermove = (e) => {
+        if (e.pointerId === joyId) steer(e);
+      };
+      joy.onpointerup =
+        joy.onpointercancel =
+        joy.onlostpointercapture =
+          (e) => {
+            if (e.pointerId === joyId) letGo();
+          };
+      addEventListener("blur", letGo);
       const wasd = {
         KeyW: "ArrowUp",
         KeyA: "ArrowLeft",
@@ -576,7 +736,6 @@
         if (k in dirs || k === "Space" || k === "KeyQ" || k === "KeyE") {
           e.preventDefault();
           keys[k] = true;
-          if (k === "Space") me.want = true;
           if (k === "KeyQ" && !e.repeat) me.rapid = !me.rapid;
           if (k === "KeyE" && !e.repeat) armBomb();
         }
@@ -589,7 +748,8 @@
         b.onpointerdown = (e) => {
           e.preventDefault();
           keys[b.dataset.k] = true;
-          if (b.dataset.k === "Space") me.want = true;
+          if (b.dataset.k === "Fire") me.want = true;
+          if (b.dataset.k === "Auto" && started && !over) me.auto = !me.auto;
           if (b.dataset.k === "KeyQ") me.rapid = !me.rapid;
           if (b.dataset.k === "KeyE") armBomb();
         };
