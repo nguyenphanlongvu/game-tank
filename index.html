@@ -997,6 +997,79 @@
         g.fillRect(x, y - up, w, 3);
         g.fillRect(x, y - up, 3, h);
       }
+      // Đường nhựa: vẽ sẵn 1 lần ra ảnh cho nhẹ máy
+      const roadImg = (() => {
+        const img = document.createElement("canvas");
+        img.width = img.height = 480;
+        const r = img.getContext("2d");
+        const W = 56, // bề rộng mặt đường
+          H = [145, 325], // tâm 2 đường ngang
+          V = [40, 440]; // tâm 2 đường dọc
+        const band = (size, color) => {
+          r.fillStyle = color;
+          H.forEach((y) => r.fillRect(0, y - size / 2, 480, size));
+          V.forEach((x) => r.fillRect(x - size / 2, 0, size, 480));
+        };
+        band(W + 16, "#9c8660"); // lề đất
+        band(W + 4, "#c9c3b4"); // mép đường
+        band(W - 2, "#55565a"); // nhựa
+        // hạt sỏi và độ nhám
+        const speck = (n, colors, onRoad) => {
+          while (n > 0) {
+            const x = Math.random() * 480,
+              y = Math.random() * 480,
+              d = Math.min(
+                ...H.map((v) => Math.abs(y - v)),
+                ...V.map((v) => Math.abs(x - v)),
+              );
+            if (onRoad ? d > W / 2 - 3 : d < W / 2 + 3 || d > W / 2 + 9)
+              continue;
+            r.fillStyle = colors[(Math.random() * colors.length) | 0];
+            r.fillRect(x, y, 2, 2);
+            n--;
+          }
+        };
+        speck(2200, ["#46474b", "#67686c", "#5e5f63"], true);
+        speck(500, ["#6f5d40", "#c4b08a", "#857355"], false);
+        // vết bánh xe
+        r.strokeStyle = "rgba(0,0,0,.14)";
+        r.lineWidth = 5;
+        const line = (x1, y1, x2, y2) => {
+          r.beginPath();
+          r.moveTo(x1, y1);
+          r.lineTo(x2, y2);
+          r.stroke();
+        };
+        H.forEach((y) => [-15, 15].forEach((o) => line(0, y + o, 480, y + o)));
+        V.forEach((x) => [-15, 15].forEach((o) => line(x + o, 0, x + o, 480)));
+        // vạch đứt màu vàng, chừa trống ở ngã tư
+        r.strokeStyle = "#e8c33a";
+        r.lineWidth = 3;
+        r.setLineDash([14, 12]);
+        const edges = [
+          0,
+          V[0] - W / 2,
+          V[0] + W / 2,
+          V[1] - W / 2,
+          V[1] + W / 2,
+          480,
+        ];
+        H.forEach((y) => {
+          for (let i = 0; i < 6; i += 2) line(edges[i], y, edges[i + 1], y);
+        });
+        const rows = [
+          0,
+          H[0] - W / 2,
+          H[0] + W / 2,
+          H[1] - W / 2,
+          H[1] + W / 2,
+          480,
+        ];
+        V.forEach((x) => {
+          for (let i = 0; i < 6; i += 2) line(x, rows[i], x, rows[i + 1]);
+        });
+        return img;
+      })();
       // Vẽ toàn bộ khung hình
       function draw() {
         g.clearRect(0, 0, 480, 480);
@@ -1014,6 +1087,7 @@
         }
         // Nền cỏ, tường và các xe
         grass(0, 480, performance.now() / 1000);
+        g.drawImage(roadImg, 0, 0);
         // Ánh sáng trên mặt đất: xa thì sáng, gần thì tối
         const shade = g.createLinearGradient(0, 0, 0, 480);
         shade.addColorStop(0, "rgba(255,255,220,0.25)");
@@ -1374,15 +1448,41 @@
       }
       // Vẽ cỏ đung đưa
       function grass(top, bottom, n) {
-        g.strokeStyle = "#2f6b2a";
-        g.lineWidth = 3;
-        for (let i = 0; i < 90; i++) {
-          const x = (i * 53) % 480,
-            y = top + ((i * 37) % (bottom - top));
+        // số giả ngẫu nhiên cố định để bụi cỏ không nhảy lung tung
+        const rnd = (v) => {
+          const x = Math.sin(v * 127.1) * 43758.5453;
+          return x - Math.floor(x);
+        };
+        const count = Math.round((bottom - top) * 0.45);
+        for (let i = 0; i < count; i++) {
+          const x = rnd(i + 1) * 480,
+            y = top + 6 + rnd(i + 99) * (bottom - top - 6),
+            size = 0.7 + rnd(i + 7) * 0.6,
+            sway = Math.sin(n * 1.6 + x / 60) * 1.5; // gió lay nhẹ ngọn cỏ
+          // bóng dưới gốc
+          g.fillStyle = "rgba(40,70,20,.22)";
           g.beginPath();
-          g.moveTo(x, y);
-          g.quadraticCurveTo(x, y - 9, x + Math.sin(n * 2 + i) * 6, y - 16);
-          g.stroke();
+          g.ellipse(x, y, 8 * size, 2.5 * size, 0, 0, 7);
+          g.fill();
+          // mỗi bụi 7 lá nhọn xòe hình quạt
+          for (let j = -3; j <= 3; j++) {
+            const h = (11 - Math.abs(j) * 1.8 + rnd(i * 7 + j) * 3) * size,
+              tipX = x + j * 3 * size + sway,
+              baseX = x + j * size;
+            g.fillStyle = ["#3f7d2c", "#57993a", "#6fae45"][(j + 3 + i) % 3];
+            g.beginPath();
+            g.moveTo(baseX - 1.4, y);
+            g.quadraticCurveTo(baseX, y - h * 0.6, tipX, y - h);
+            g.quadraticCurveTo(baseX + 1, y - h * 0.5, baseX + 1.4, y);
+            g.fill();
+          }
+          // thỉnh thoảng có hoa nhỏ
+          if (i % 17 === 3) {
+            g.fillStyle = i % 2 ? "#fff6c2" : "#ffd3e2";
+            g.beginPath();
+            g.arc(x + 7, y - 6, 2.2, 0, 7);
+            g.fill();
+          }
         }
       }
       addEventListener("keydown", (e) => {
