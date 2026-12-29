@@ -228,6 +228,41 @@
         opacity: 0.8;
         pointer-events: none;
       }
+      /* Bảng chọn nâng cấp */
+      #upgrade {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.75);
+        color: #fff;
+        padding: 12px;
+      }
+      #upgrade[hidden] {
+        display: none;
+      }
+      #cards {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+      #cards button {
+        width: 150px;
+        min-height: 100px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 6px;
+        padding: 8px;
+        background: #fff8dc;
+        color: #222;
+        border: 3px solid #ffb020;
+        border-radius: 12px;
+      }
     </style>
   </head>
   <body>
@@ -240,8 +275,7 @@
       <!-- Cần xoay và các nút chiêu -->
       <div id="joy"><div id="knob"></div></div>
       <button data-k="Space">Lửa</button><button data-k="Fire">Bắn</button
-      ><button data-k="Auto">Tự bắn</button
-      ><button data-k="KeyQ">Liên đạn</button
+      ><button data-k="Auto">Tự bắn</button><button data-k="KeyQ">3 tia</button
       ><button data-k="KeyE">Ném bom</button>
     </div>
     <!-- Nút chơi lại -->
@@ -250,6 +284,11 @@
       Máy tính: phím mũi tên hoặc W A S D để di chuyển, giữ phím cách để khè
       lửa. Chuột trái để bắn, chuột phải bật/tắt tự bắn.
     </p>
+    <!-- Bảng chọn nâng cấp -->
+    <div id="upgrade" hidden>
+      <h2>Lên cấp! Chọn 1 nâng cấp</h2>
+      <div id="cards"></div>
+    </div>
     <script>
       // Lấy khung vẽ, bút vẽ và bảng lưu phím đang giữ
       const c = document.getElementById("c"),
@@ -257,6 +296,9 @@
         keys = {};
       // Thông số cân bằng: máu, hồi phục, chiêu bom
       const FOE_HP = 3;
+      const TOTAL_FOES = 10; // số xe địch thường
+      const BOSS_HP = 40;
+      const BOX_CHANCE = 0.3; // tỉ lệ rơi hộp quà khi hạ 1 xe địch
       const MY_HP = 100;
       const HP_REGEN = 2; // máu hồi mỗi giây
       const MANA_REGEN = 10; // mana hồi mỗi giây
@@ -279,6 +321,10 @@
       };
       // Trạng thái trận đấu: xe mình, địch, đạn, điểm, hiệu ứng, bom
       let me, foes, shots, score, spawn, over;
+      let boxes = []; // hộp quà rơi ra khi hạ địch
+      let fx = []; // hiệu ứng trang trí 3D
+      let boss = null, // trùm cuối
+        strikes = []; // thiên thạch của trùm
       let booms = [],
         bombs = [],
         aim = null,
@@ -286,6 +332,7 @@
         aiming = false;
       // Bật/tắt chế độ ngắm bom
       function armBomb() {
+        if (choosing) return;
         if (!over && !(me.bcd > 0) && me.mana >= BOMB_COST) aiming = !aiming;
       }
       // Ném bom: trừ mana, đặt hồi chiêu, bay tới điểm ngắm
@@ -341,13 +388,25 @@
           y: 440,
           d: [0, -1],
           cd: 0,
-          rapid: 0,
+          qcd: 0,
           mana: 150,
           bcd: 0,
           hp: MY_HP,
+          maxHp: MY_HP,
+          dmg: 1,
+          fireCd: 20,
+          speed: 2.4,
+          regen: MANA_REGEN,
+          lv: 1,
+          xp: 0,
         };
+        closeUpgrade();
         foes = [];
         shots = [];
+        boxes = [];
+        fx = [];
+        boss = null;
+        strikes = [];
         score = 0;
         spawn = 0;
         over = false;
@@ -413,11 +472,226 @@
             vy: d[1] * 2 + Math.random() - 0.5,
             life: 14,
           });
-        shots.push({ x: t.x, y: t.y, d, mine });
-        t.cd = mine ? (t.rapid > 0 ? 5 : 20) : 90;
+        // có hộp 3 tia thì bắn thêm 2 viên lệch hai bên
+        const angles =
+          mine && (t.triple > 0 || t.qShot) ? [-0.25, 0, 0.25] : [0];
+        for (const a of angles) {
+          const cos = Math.cos(a),
+            sin = Math.sin(a);
+          shots.push({
+            x: t.x,
+            y: t.y,
+            d: [d[0] * cos - d[1] * sin, d[0] * sin + d[1] * cos],
+            mine,
+          });
+        }
+        t.cd = mine ? me.fireCd : 90;
+      }
+      // Thêm một hiệu ứng (heal, triple, q, bomb)
+      function addFx(type, x, y) {
+        fx.push({ type, x, y, born: performance.now() });
+      }
+      // Hộp quà 3D: khối lập phương nhấp nhô, có bóng và hào quang
+      function box3d(b) {
+        const t = performance.now() / 250,
+          x = b.x - 11,
+          y = b.y - 14 + Math.sin(t) * 4,
+          [front, top, side] =
+            b.type === "heal"
+              ? ["#2e9e44", "#7ee08f", "#1d6b2d"]
+              : ["#e67e22", "#ffc27a", "#a5540f"];
+        g.fillStyle = "rgba(0,0,0,.3)";
+        g.beginPath();
+        g.ellipse(b.x, b.y + 15, 15, 5, 0, 0, 7);
+        g.fill();
+        ring(b.x, b.y + 14, 19 + Math.sin(t) * 3, top);
+        const face = (color, points) => {
+          g.fillStyle = color;
+          g.beginPath();
+          points.forEach(([px, py]) => g.lineTo(px, py));
+          g.fill();
+        };
+        face(front, [
+          [x, y],
+          [x + 22, y],
+          [x + 22, y + 22],
+          [x, y + 22],
+        ]);
+        face(top, [
+          [x, y],
+          [x + 7, y - 7],
+          [x + 29, y - 7],
+          [x + 22, y],
+        ]);
+        face(side, [
+          [x + 22, y],
+          [x + 29, y - 7],
+          [x + 29, y + 15],
+          [x + 22, y + 22],
+        ]);
+        g.fillStyle = "#fff";
+        g.font = "bold 16px sans-serif";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(b.type === "heal" ? "+" : "3", x + 11, y + 12);
+      }
+      // Vòng tròn dẹt nằm trên mặt đất, tạo cảm giác 3D
+      function ring(x, y, r, color) {
+        g.strokeStyle = color;
+        g.lineWidth = 3;
+        g.beginPath();
+        g.ellipse(x, y, r, r * 0.45, 0, 0, 7);
+        g.stroke();
+      }
+      // Vẽ các hiệu ứng, mỗi cái kéo dài 0.8 giây
+      function drawFx() {
+        fx = fx.filter((e) => performance.now() - e.born < 800);
+        fx.forEach((e) => {
+          const k = Math.max(0, (performance.now() - e.born) / 800),
+            pickup = e.type === "heal" || e.type === "triple",
+            x = pickup ? me.x : e.x, // hiệu ứng nhặt hộp đi theo xe
+            y = pickup ? me.y : e.y,
+            color = {
+              heal: "#35e05a",
+              triple: "#ff9f1c",
+              q: "#35d0ff",
+              bomb: "#ffd23f",
+            }[e.type],
+            size = e.type === "bomb" ? BOMB_R : 50;
+          g.globalAlpha = 1 - k;
+          ring(x, y + 12, 10 + k * size, color);
+          ring(x, y + 12, 4 + k * size * 0.6, "#fff");
+          if (e.type !== "bomb") {
+            // các vòng và ngôi sao bay lên quanh xe
+            ring(x, y + 12 - k * 45, 24, color);
+            g.fillStyle = color;
+            g.font = "bold 18px sans-serif";
+            g.textAlign = "center";
+            for (let i = 0; i < 6; i++) {
+              const a = i + k * 5;
+              g.fillText(
+                e.type === "heal" ? "+" : "★",
+                x + Math.cos(a) * 26,
+                y + Math.sin(a) * 11 - k * 40,
+              );
+            }
+          }
+          if (pickup) {
+            // chữ viền tối cho dễ đọc
+            const text = e.type === "heal" ? "+30 MÁU" : "3 TIA!";
+            g.strokeStyle = "#111";
+            g.lineWidth = 4;
+            g.strokeText(text, x, y - 45 - k * 20);
+            g.fillText(text, x, y - 45 - k * 20);
+          }
+          g.globalAlpha = 1;
+        });
+      }
+      // Danh sách nâng cấp
+      let choosing = false;
+      // Kinh nghiệm cần để lên cấp: cấp 1 cần 20, mỗi cấp thêm 10
+      const needXp = () => 10 + me.lv * 10;
+      const UPGRADES = [
+        ["💥 Đạn mạnh", "Mỗi viên thêm 0.5 sát thương", () => (me.dmg += 0.5)],
+        [
+          "⚡ Bắn nhanh",
+          "Giảm thời gian giữa 2 viên",
+          () => (me.fireCd = Math.max(8, me.fireCd - 5)),
+        ],
+        [
+          "❤️ Giáp dày",
+          "+30 máu tối đa và hồi 30 máu",
+          () => {
+            me.maxHp += 30;
+            me.hp += 30;
+          },
+        ],
+        ["🏃 Chạy nhanh", "Tăng tốc độ di chuyển", () => (me.speed += 0.5)],
+        ["🔷 Hồi mana", "+5 mana mỗi giây", () => (me.regen += 5)],
+      ];
+      // Tạm dừng game và hiện 3 nâng cấp ngẫu nhiên
+      function openUpgrade() {
+        choosing = true;
+        aiming = false;
+        for (const k in keys) keys[k] = false;
+        letGo();
+        const list = document.getElementById("cards");
+        list.innerHTML = "";
+        [...UPGRADES]
+          .sort(() => Math.random() - 0.5)
+          .slice(0, 3)
+          .forEach(([name, text, apply], i) => {
+            const card = document.createElement("button");
+            card.innerHTML = `<b>${i + 1}. ${name}</b><small>${text}</small>`;
+            card.onclick = () => {
+              apply();
+              closeUpgrade();
+            };
+            list.appendChild(card);
+          });
+        document.getElementById("upgrade").hidden = false;
+      }
+      function closeUpgrade() {
+        choosing = false;
+        document.getElementById("upgrade").hidden = true;
+      }
+      // Bấm 1, 2, 3 để chọn trên máy tính
+      addEventListener("keydown", (e) => {
+        if (choosing && ["1", "2", "3"].includes(e.key))
+          document.getElementById("cards").children[e.key - 1].click();
+      });
+      // Xe mình mất máu
+      function hurtMe(n) {
+        if (over) return;
+        me.hp = Math.max(0, me.hp - n);
+        if (me.hp <= 0) {
+          boom(me.x, me.y, "#3f6b34");
+          over = true;
+        }
+      }
+      // 3 chiêu của trùm, dùng lần lượt mỗi 3 giây (dưới nửa máu thì 2 giây)
+      function bossSkills() {
+        if (--boss.skillCd > 0) return;
+        boss.skillCd = boss.hp < BOSS_HP / 2 ? 120 : 180;
+        const skill = boss.turn++ % 3;
+        if (skill === 0) {
+          // Bão đạn: 14 viên tỏa tròn
+          for (let i = 0; i < 14; i++) {
+            const a = (i / 14) * Math.PI * 2;
+            shots.push({
+              x: boss.x,
+              y: boss.y,
+              d: [Math.cos(a), Math.sin(a)],
+              mine: false,
+            });
+          }
+        } else if (skill === 1) {
+          // Mưa thiên thạch: 1 quả trúng chỗ bạn, 3 quả quanh đó
+          for (let i = 0; i < 4; i++)
+            strikes.push({
+              x: me.x + (i ? (Math.random() - 0.5) * 220 : 0),
+              y: me.y + (i ? (Math.random() - 0.5) * 220 : 0),
+              t: 60,
+            });
+        } else {
+          // Gọi 2 xe đàn em
+          for (const x of [30, 450])
+            foes.push({ x, y: 30, d: [0, 1], cd: 60, hp: FOE_HP });
+        }
+      }
+      // Chiêu Q: bắn 3 tia, tốn 20 mana, hồi chiêu 4 giây
+      function castTriple() {
+        if (!started || over || choosing || me.qcd > 0 || me.mana < 20) return;
+        me.mana -= 20;
+        me.qcd = 4 * 60;
+        me.qShot = true;
+        fire(me, true);
+        me.qShot = false;
+        addFx("q", me.x, me.y);
       }
       // Cập nhật logic game, chạy khoảng 60 lần mỗi giây
       function update() {
+        const alive = [...foes]; // để biết xe nào vừa bị hạ
         if (!started) return;
         // Cho các hạt hiệu ứng bay và biến mất dần
         booms = booms.filter((p) => {
@@ -425,12 +699,13 @@
           p.y += p.vy;
           return --p.life > 0;
         });
-        if (over) return;
+        if (over || choosing) return;
         // Đếm hồi chiêu bom, xử lý bom đang bay và nổ
         if (me.bcd > 0) me.bcd--;
         bombs = bombs.filter((b) => {
           if (--b.t > 0) return true;
           boom(b.x, b.y, "#555");
+          addFx("bomb", b.x, b.y);
           for (let i = 0; i < 4; i++)
             boom(
               b.x + (Math.random() - 0.5) * BOMB_R,
@@ -457,8 +732,8 @@
         const len = Math.hypot(vx, vy);
         if (len) {
           me.d = [vx / len, vy / len];
-          const nx = me.x + me.d[0] * 2.4,
-            ny = me.y + me.d[1] * 2.4;
+          const nx = me.x + me.d[0] * me.speed,
+            ny = me.y + me.d[1] * me.speed;
           if (free(nx, me.y, 15)) me.x = nx;
           if (free(me.x, ny, 15)) me.y = ny;
           if (Math.random() < 0.4)
@@ -471,8 +746,7 @@
               dust: 1,
             });
         }
-        // Liên đạn tự tắt khi không đủ 20 mana
-        if (me.rapid && me.mana < 20) me.rapid = false;
+        if (me.qcd > 0) me.qcd--;
         // Khè lửa: giữ phím cách
         if (!keys.Space) me.empty = false;
         else if (me.mana < 0.5) me.empty = true;
@@ -506,23 +780,51 @@
             return false;
           });
         }
-        // Bắn đạn: nút Bắn, chuột, tự bắn hoặc liên đạn
+        // Bắn đạn: nút Bắn, chuột hoặc tự bắn
         if (me.cd > 0) me.cd--;
-        else if (keys.Fire || me.want || me.auto || me.rapid > 0) {
+        else if (keys.Fire || me.want || me.auto) {
           fire(me, true);
           me.want = false;
-          if (me.rapid) me.mana -= 20;
         }
         // Tự hồi mana và máu
-        me.mana = Math.min(150, me.mana + MANA_REGEN / 60);
-        me.hp = Math.min(MY_HP, me.hp + HP_REGEN / 60);
-        // Sinh xe địch mới (tối đa 4 cùng lúc, 10 xe mỗi ván)
-        if (--spawn <= 0 && foes.length < 4 && score / 10 + foes.length < 10) {
+        me.mana = Math.min(150, me.mana + me.regen / 60);
+        me.hp = Math.min(me.maxHp, me.hp + HP_REGEN / 60);
+        // Sinh xe địch mới (tối đa 5 cùng lúc)
+        if (
+          --spawn <= 0 &&
+          foes.length < 5 &&
+          score / 10 + foes.length < TOTAL_FOES
+        ) {
           const x = [30, 240, 450][(Math.random() * 3) | 0];
           if (Math.hypot(x - me.x, 30 - me.y) > 80)
             foes.push({ x, y: 30, d: [0, 1], cd: 60, hp: FOE_HP });
-          spawn = 100;
+          spawn = 70;
         }
+        // Hạ hết xe thường thì trùm xuất hiện
+        if (!boss && score / 10 >= TOTAL_FOES && foes.length === 0) {
+          boss = {
+            x: 240,
+            y: 40,
+            d: [0, 1],
+            cd: 90,
+            hp: BOSS_HP,
+            boss: true,
+            skillCd: 120,
+            turn: 0,
+            ram: 0,
+          };
+          foes.push(boss);
+          shake = 25;
+        }
+        if (boss && foes.includes(boss)) bossSkills();
+        // Thiên thạch: báo trước 1 giây rồi nổ
+        strikes = strikes.filter((m) => {
+          if (--m.t > 0) return true;
+          boom(m.x, m.y, "#ff5a00");
+          addFx("bomb", m.x, m.y);
+          if (Math.hypot(me.x - m.x, me.y - m.y) < 55) hurtMe(30);
+          return false;
+        });
         for (const f of foes) {
           if (!move(f, 1.1) || Math.random() < 0.012) {
             const v = Object.values(dirs);
@@ -537,11 +839,12 @@
           if (!free(s.x, s.y, 3)) return false;
           if (s.mine) {
             const i = foes.findIndex(
-              (f) => Math.hypot(f.x - s.x, f.y - s.y) < 17,
+              (f) => Math.hypot(f.x - s.x, f.y - s.y) < (f.boss ? 28 : 17),
             );
             if (i >= 0) {
               const f = foes[i];
-              if (--f.hp <= 0) {
+              f.hp -= me.dmg;
+              if (f.hp <= 0.001) {
                 boom(f.x, f.y, "#b23b2e");
                 foes.splice(i, 1);
                 score += 10;
@@ -558,11 +861,7 @@
               return false;
             }
           } else if (Math.hypot(me.x - s.x, me.y - s.y) < 17) {
-            me.hp = Math.max(0, me.hp - 20);
-            if (me.hp <= 0) {
-              boom(me.x, me.y, "#3f6b34");
-              over = true;
-            }
+            hurtMe(20);
             return false;
           }
           return true;
@@ -570,6 +869,15 @@
         // Xe địch tông vào xe mình
         for (let i = foes.length - 1; i >= 0 && me.hp > 0; i--) {
           const f = foes[i];
+          if (f.boss) {
+            // trùm không chết khi tông, gây 30 máu mỗi giây
+            if (f.ram > 0) f.ram--;
+            else if (Math.hypot(f.x - me.x, f.y - me.y) < 42) {
+              hurtMe(30);
+              f.ram = 60;
+            }
+            continue;
+          }
           if (Math.hypot(f.x - me.x, f.y - me.y) >= 30) continue;
           boom(f.x, f.y, "#b23b2e");
           foes.splice(i, 1);
@@ -580,8 +888,36 @@
             over = true;
           }
         }
+        // Xe địch bị hạ có thể rơi ra 1 hộp: hồi máu hoặc bắn 3 tia (ngẫu nhiên)
+        for (const f of alive)
+          if (!foes.includes(f) && Math.random() < BOX_CHANCE)
+            boxes.push({
+              x: f.x,
+              y: f.y,
+              type: Math.random() < 0.5 ? "heal" : "triple",
+              life: 600, // tồn tại 10 giây
+            });
+        // Chạy xe qua hộp để nhặt
+        if (me.triple > 0) me.triple--;
+        boxes = boxes.filter((b) => {
+          if (me.hp > 0 && Math.hypot(b.x - me.x, b.y - me.y) < 28) {
+            addFx(b.type, me.x, me.y);
+            if (b.type === "heal") me.hp = Math.min(me.maxHp, me.hp + 30);
+            else me.triple = 480; // 3 tia trong 8 giây
+            return false;
+          }
+          return --b.life > 0;
+        });
+        // Mỗi xe địch bị hạ cho 10 kinh nghiệm
+        me.xp += 10 * alive.filter((f) => !foes.includes(f)).length;
+        // Đủ kinh nghiệm thì lên cấp và chọn 1 trong 3 nâng cấp
+        if (me.xp >= needXp() && !(boss && !foes.includes(boss)) && me.hp > 0) {
+          me.xp -= needXp(); // phần dư giữ lại cho cấp sau
+          me.lv++;
+          openUpgrade();
+        }
         // Đủ 100 điểm thì thắng
-        if (score >= 100 && me.hp > 0) over = true;
+        if (boss && !foes.includes(boss) && me.hp > 0) over = true; // hạ trùm là thắng
       }
       // Vẽ xe tăng: bóng đổ và các lớp tạo độ nổi
       function tank(t, color) {
@@ -593,6 +929,16 @@
         for (let z = 0; z < 6; z++)
           tankLayer({ x: t.x, y: t.y - z, d: t.d }, dark);
         tankLayer({ x: t.x, y: t.y - 7, d: t.d }, color);
+      }
+      // Trùm: xe to gấp rưỡi, có vòng sáng tím
+      function drawBoss(f) {
+        ring(f.x, f.y + 16, 38, "#b45cff");
+        g.save();
+        g.translate(f.x, f.y);
+        g.scale(1.7, 1.7);
+        g.translate(-f.x, -f.y);
+        tank(f, "#6d2a91");
+        g.restore();
       }
       // Vẽ một lớp xe: xích, thân, nòng, tháp pháo
       function tankLayer(t, color) {
@@ -628,6 +974,29 @@
         g.stroke();
         g.restore();
       }
+      // Vẽ tường dạng khối 3D (vùng va chạm vẫn như cũ)
+      function wall3d([x, y, w, h]) {
+        const up = 16; // độ cao của tường
+        // bóng đổ
+        g.fillStyle = "rgba(0,0,0,0.25)";
+        g.fillRect(x + 9, y + 8, w, h);
+        // mặt trước
+        g.fillStyle = "#6b3522";
+        g.fillRect(x, y + h - up, w, up);
+        // mạch gạch
+        g.fillStyle = "#4a2316";
+        g.fillRect(x, y + h - up / 2, w, 1);
+        for (let i = 10; i < w; i += 20) {
+          g.fillRect(x + i, y + h - up, 1, up / 2);
+          if (i + 10 < w) g.fillRect(x + i + 10, y + h - up / 2, 1, up / 2);
+        }
+        // mặt trên, viền sáng
+        g.fillStyle = "#a86042";
+        g.fillRect(x, y - up, w, h);
+        g.fillStyle = "#c98560";
+        g.fillRect(x, y - up, w, 3);
+        g.fillRect(x, y - up, 3, h);
+      }
       // Vẽ toàn bộ khung hình
       function draw() {
         g.clearRect(0, 0, 480, 480);
@@ -645,12 +1014,22 @@
         }
         // Nền cỏ, tường và các xe
         grass(0, 480, performance.now() / 1000);
-        g.fillStyle = "#8a4b32";
-        walls.forEach((w) => g.fillRect(...w));
-        if (me.hp > 0) tank(me, "#3f6b34");
-        foes.forEach((f) => tank(f, "#b23b2e"));
+        // Ánh sáng trên mặt đất: xa thì sáng, gần thì tối
+        const shade = g.createLinearGradient(0, 0, 0, 480);
+        shade.addColorStop(0, "rgba(255,255,220,0.25)");
+        shade.addColorStop(1, "rgba(0,30,0,0.25)");
+        g.fillStyle = shade;
+        g.fillRect(0, 0, 480, 480);
+        // Vẽ tường và xe theo thứ tự xa đến gần để che nhau đúng
+        const things = walls.map((w) => [w[1] + w[3], () => wall3d(w)]);
+        if (me.hp > 0) things.push([me.y, () => tank(me, "#3f6b34")]);
+        foes.forEach((f) =>
+          things.push([f.y, () => (f.boss ? drawBoss(f) : tank(f, "#b23b2e"))]),
+        );
+        things.sort((p, q) => p[0] - q[0]).forEach((p) => p[1]());
         // Thanh máu xe địch
         foes.forEach((f) => {
+          if (f.boss) return; // trùm có thanh máu riêng
           const x = f.x - 18,
             y = Math.max(2, f.y - 42);
           g.fillStyle = "#111";
@@ -667,10 +1046,19 @@
           g.fillRect(x, y, 40, 7);
           g.fillStyle =
             me.hp > 60 ? "#4cd137" : me.hp > 30 ? "#ffd23f" : "#ff4136";
-          g.fillRect(x + 1, y + 1, (38 * me.hp) / MY_HP, 5);
+          g.fillRect(x + 1, y + 1, (38 * me.hp) / me.maxHp, 5);
         }
         g.fillStyle = "#111";
         // Đạn
+        // Hộp quà: xanh là hồi máu, cam là 3 tia
+        g.save();
+        boxes.forEach((b) => {
+          if (b.life < 180 && b.life % 20 < 10) return; // nhấp nháy sắp mất
+          box3d(b);
+        });
+        drawFx();
+        g.restore();
+        g.fillStyle = "#111";
         shots.forEach((s) => g.fillRect(s.x - 3, s.y - 3, 6, 6));
         // Bom đang bay và vòng báo vùng nổ
         bombs.forEach((b) => {
@@ -754,8 +1142,49 @@
               : "OK",
           !(me.bcd > 0) && me.mana >= BOMB_COST,
         );
-        skill(420, "Q Liên", me.rapid ? "BẬT" : "TẮT", !!me.rapid);
+        skill(
+          420,
+          "Q 3 tia",
+          me.qcd > 0
+            ? Math.ceil(me.qcd / 60) + "s"
+            : me.mana < 20
+              ? "Thiếu mana"
+              : "OK",
+          me.qcd <= 0 && me.mana >= 20,
+        );
         g.restore();
+        // Thanh kinh nghiệm: cấp càng cao thanh càng dài
+        const xpW = Math.min(360, 140 + (me.lv - 1) * 60),
+          xpX = (480 - xpW) / 2;
+        g.fillStyle = "#111";
+        g.fillRect(xpX, 6, xpW, 18);
+        g.fillStyle = "#b45cff";
+        g.fillRect(xpX + 2, 8, (xpW - 4) * Math.min(1, me.xp / needXp()), 14);
+        g.fillStyle = "#fff";
+        g.font = "bold 12px sans-serif";
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.fillText(`Cấp ${me.lv}  ${me.xp}/${needXp()} KN`, 240, 16);
+        g.textBaseline = "alphabetic";
+        // Vòng cảnh báo thiên thạch
+        strikes.forEach((m) => {
+          g.fillStyle = "rgba(255,60,0,.2)";
+          g.beginPath();
+          g.arc(m.x, m.y, 55, 0, 7);
+          g.fill();
+          ring(m.x, m.y, (55 * m.t) / 60, "#ff3b00");
+        });
+        // Thanh máu trùm
+        if (boss && foes.includes(boss)) {
+          g.fillStyle = "#111";
+          g.fillRect(60, 28, 360, 16);
+          g.fillStyle = "#d61f69";
+          g.fillRect(62, 30, (356 * boss.hp) / BOSS_HP, 12);
+          g.fillStyle = "#fff";
+          g.font = "bold 11px sans-serif";
+          g.textAlign = "center";
+          g.fillText("TRÙM CUỐI", 240, 40);
+        }
         // Màn hình thắng hoặc thua
         if (over) {
           g.fillStyle = "rgba(0,0,0,.65)";
@@ -771,8 +1200,9 @@
         }
         // Cập nhật dòng thông tin
         document.getElementById("hud").textContent =
-          `Điểm ${score} | Địch ${10 - score / 10} | Máu ${Math.ceil(me.hp)} | Mana ${Math.floor(me.mana)}` +
-          (me.auto ? " | Tự bắn" : "");
+          `Điểm ${score} | ${boss ? "TRÙM!" : "Địch " + Math.max(0, TOTAL_FOES - score / 10)} | Máu ${Math.ceil(me.hp)} | Mana ${Math.floor(me.mana)}` +
+          (me.auto ? " | Tự bắn" : "") +
+          (me.triple > 0 ? ` | 3 tia ${Math.ceil(me.triple / 60)}s` : "");
       }
       // Cần xoay: hướng đang kéo
       const stick = { x: 0, y: 0 },
@@ -830,7 +1260,7 @@
         if (k in dirs || k === "Space" || k === "KeyQ" || k === "KeyE") {
           e.preventDefault();
           keys[k] = true;
-          if (k === "KeyQ" && !e.repeat) me.rapid = !me.rapid;
+          if (k === "KeyQ" && !e.repeat) castTriple();
           if (k === "KeyE" && !e.repeat) armBomb();
         }
       });
@@ -845,7 +1275,7 @@
           keys[b.dataset.k] = true;
           if (b.dataset.k === "Fire") me.want = true;
           if (b.dataset.k === "Auto" && started && !over) me.auto = !me.auto;
-          if (b.dataset.k === "KeyQ") me.rapid = !me.rapid;
+          if (b.dataset.k === "KeyQ") castTriple();
           if (b.dataset.k === "KeyE") armBomb();
         };
         b.onpointerup =
