@@ -1454,11 +1454,18 @@
           return x - Math.floor(x);
         };
         const count = Math.round((bottom - top) * 0.45);
-        for (let i = 0; i < count; i++) {
+        // vẽ bụi ở xa trước, bụi ở gần sau để che nhau đúng
+        const tufts = [];
+        for (let i = 0; i < count; i++)
+          tufts.push([i, top + 6 + rnd(i + 99) * (bottom - top - 6)]);
+        tufts.sort((p, q) => p[1] - q[1]);
+        for (const [i, y] of tufts) {
           const x = rnd(i + 1) * 480,
-            y = top + 6 + rnd(i + 99) * (bottom - top - 6),
-            size = 0.7 + rnd(i + 7) * 0.6,
-            sway = Math.sin(n * 1.6 + x / 60) * 1.5; // gió lay nhẹ ngọn cỏ
+            depth = 0.75 + (y / 480) * 0.6, // gần thì to, xa thì nhỏ
+            size = (0.8 + rnd(i + 7) * 0.5) * depth,
+            // sóng gió chạy ngang qua bãi cỏ
+            wave = Math.sin(n * 2.8 - x / 45 - y / 90),
+            sway = (wave * 7 + Math.sin(n * 6 + i) * 1.2) * size;
           // bóng dưới gốc
           g.fillStyle = "rgba(40,70,20,.22)";
           g.beginPath();
@@ -1466,21 +1473,29 @@
           g.fill();
           // mỗi bụi 7 lá nhọn xòe hình quạt
           for (let j = -3; j <= 3; j++) {
-            const h = (11 - Math.abs(j) * 1.8 + rnd(i * 7 + j) * 3) * size,
+            const h =
+                (14 - Math.abs(j) * 2 + rnd(i * 7 + j) * 3) *
+                size *
+                (1 - Math.abs(wave) * 0.15),
               tipX = x + j * 3 * size + sway,
               baseX = x + j * size;
-            g.fillStyle = ["#3f7d2c", "#57993a", "#6fae45"][(j + 3 + i) % 3];
+            // gió lướt tới thì lá hắt sáng
+            g.fillStyle = (
+              wave > 0.55
+                ? ["#5a9a3a", "#7cbd4c", "#a3d86a"]
+                : ["#356b26", "#4c8a33", "#66a340"]
+            )[(j + 3 + i) % 3];
             g.beginPath();
             g.moveTo(baseX - 1.4, y);
-            g.quadraticCurveTo(baseX, y - h * 0.6, tipX, y - h);
-            g.quadraticCurveTo(baseX + 1, y - h * 0.5, baseX + 1.4, y);
+            g.quadraticCurveTo(baseX, y - h * 0.8, tipX, y - h);
+            g.quadraticCurveTo(baseX + 1.5, y - h * 0.65, baseX + 1.4, y);
             g.fill();
           }
           // thỉnh thoảng có hoa nhỏ
           if (i % 17 === 3) {
             g.fillStyle = i % 2 ? "#fff6c2" : "#ffd3e2";
             g.beginPath();
-            g.arc(x + 7, y - 6, 2.2, 0, 7);
+            g.arc(x + 7 + sway * 0.6, y - 9 * size, 2.2 * size, 0, 7);
             g.fill();
           }
         }
