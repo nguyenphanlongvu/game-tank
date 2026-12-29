@@ -263,6 +263,18 @@
         border: 3px solid #ffb020;
         border-radius: 12px;
       }
+      /* Nút bật tắt tiếng ở góc */
+      #mute {
+        position: fixed;
+        top: calc(env(safe-area-inset-top, 0px) + 4px);
+        right: 4px;
+        z-index: 5;
+        width: 34px;
+        height: 34px;
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+      }
     </style>
   </head>
   <body>
@@ -280,6 +292,7 @@
     </div>
     <!-- Nút chơi lại -->
     <button id="again">Chơi lại</button>
+    <button id="mute" title="Bật/tắt tiếng (M)">🔊</button>
     <p>
       Máy tính: phím mũi tên hoặc W A S D để di chuyển, giữ phím cách để khè
       lửa. Chuột trái để bắn, chuột phải bật/tắt tự bắn.
@@ -325,6 +338,7 @@
       let fx = []; // hiệu ứng trang trí 3D
       let boss = null, // trùm cuối
         strikes = []; // thiên thạch của trùm
+      let warn = 0; // đếm ngược cảnh báo trùm tới
       let booms = [],
         bombs = [],
         aim = null,
@@ -351,6 +365,7 @@
       }
       // Tạo hiệu ứng nổ: mảnh vỡ, tia lửa và rung màn hình
       function boom(x, y, color) {
+        sfx("boom");
         shake = 14;
         for (let i = 0; i < 14; i++) {
           const a = Math.random() * 7,
@@ -407,6 +422,7 @@
         fx = [];
         boss = null;
         strikes = [];
+        warn = 0;
         score = 0;
         spawn = 0;
         over = false;
@@ -453,6 +469,7 @@
       }
       // Bắn một viên đạn (của mình: theo chuột, cảm ứng thì tự ngắm)
       function fire(t, mine) {
+        sfx(mine ? "shoot" : "enemy");
         let d = mine ? aimAt(t) : [...t.d];
         // xe địch ngắm thẳng vào xe mình
         if (!mine) {
@@ -489,6 +506,7 @@
       }
       // Thêm một hiệu ứng (heal, triple, q, bomb)
       function addFx(type, x, y) {
+        if (type !== "bomb") sfx(type);
         fx.push({ type, x, y, born: performance.now() });
       }
       // Hộp quà 3D: khối lập phương nhấp nhô, có bóng và hào quang
@@ -611,6 +629,7 @@
       ];
       // Tạm dừng game và hiện 3 nâng cấp ngẫu nhiên
       function openUpgrade() {
+        sfx("level");
         choosing = true;
         aiming = false;
         for (const k in keys) keys[k] = false;
@@ -692,6 +711,7 @@
       // Cập nhật logic game, chạy khoảng 60 lần mỗi giây
       function update() {
         const alive = [...foes]; // để biết xe nào vừa bị hạ
+        const hpBefore = me.hp;
         if (!started) return;
         // Cho các hạt hiệu ứng bay và biến mất dần
         booms = booms.filter((p) => {
@@ -752,6 +772,7 @@
         else if (me.mana < 0.5) me.empty = true;
         if (keys.Space && !me.empty) {
           me.mana -= 0.5;
+          sfx("flame");
           const [dx, dy] = me.d;
           for (let i = 0; i < 3; i++) {
             const side = (Math.random() - 0.5) * 2.4,
@@ -800,21 +821,27 @@
             foes.push({ x, y: 30, d: [0, 1], cd: 60, hp: FOE_HP });
           spawn = 70;
         }
-        // Hạ hết xe thường thì trùm xuất hiện
+        // Hạ hết xe thường: báo động 3 giây rồi trùm xuất hiện
         if (!boss && score / 10 >= TOTAL_FOES && foes.length === 0) {
-          boss = {
-            x: 240,
-            y: 40,
-            d: [0, 1],
-            cd: 90,
-            hp: BOSS_HP,
-            boss: true,
-            skillCd: 120,
-            turn: 0,
-            ram: 0,
-          };
-          foes.push(boss);
-          shake = 25;
+          if (warn === 0) {
+            warn = 180;
+            sfx("siren");
+          } else if (--warn === 0) {
+            boss = {
+              x: 240,
+              y: 40,
+              d: [0, 1],
+              cd: 90,
+              hp: BOSS_HP,
+              boss: true,
+              skillCd: 120,
+              turn: 0,
+              ram: 0,
+            };
+            foes.push(boss);
+            shake = 25;
+          }
+          if (warn % 60 === 0 && warn > 0) shake = 12;
         }
         if (boss && foes.includes(boss)) bossSkills();
         // Thiên thạch: báo trước 1 giây rồi nổ
@@ -916,6 +943,7 @@
           me.lv++;
           openUpgrade();
         }
+        if (me.hp < hpBefore - 5) sfx("hurt");
         // Đủ 100 điểm thì thắng
         if (boss && !foes.includes(boss) && me.hp > 0) over = true; // hạ trùm là thắng
       }
@@ -1070,6 +1098,143 @@
         });
         return img;
       })();
+      // Màn hình đỏ nhấp nháy, sọc vàng đen chạy và chữ DANGER
+      function drawDanger() {
+        const now = performance.now(),
+          pulse = (Math.sin(now / 110) + 1) / 2;
+        g.save();
+        // viền đỏ đậm dần ra mép
+        const red = g.createRadialGradient(240, 240, 120, 240, 240, 340);
+        red.addColorStop(0, "rgba(255,0,0,0)");
+        red.addColorStop(1, `rgba(255,0,0,${0.35 + pulse * 0.45})`);
+        g.fillStyle = red;
+        g.fillRect(0, 0, 480, 480);
+        // hai dải sọc cảnh báo chạy ngược chiều nhau
+        for (const [y, dir] of [
+          [160, 1],
+          [296, -1],
+        ]) {
+          g.save();
+          g.beginPath();
+          g.rect(0, y, 480, 24);
+          g.clip();
+          g.fillStyle = "#ffcc00";
+          g.fillRect(0, y, 480, 24);
+          g.fillStyle = "#111";
+          const move = ((dir * now) / 20) % 40;
+          for (let x = -80 + move; x < 520; x += 40) {
+            g.beginPath();
+            g.moveTo(x, y);
+            g.lineTo(x + 20, y);
+            g.lineTo(x, y + 24);
+            g.lineTo(x - 20, y + 24);
+            g.fill();
+          }
+          g.restore();
+        }
+        g.fillStyle = "rgba(0,0,0,.7)";
+        g.fillRect(0, 184, 480, 112);
+        // chữ to phập phồng
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.font = `bold ${58 + pulse * 8}px sans-serif`;
+        g.fillStyle = pulse > 0.5 ? "#ff2b2b" : "#fff";
+        g.fillText("⚠ DANGER ⚠", 240, 228);
+        g.font = "bold 20px sans-serif";
+        g.fillStyle = "#ffcc00";
+        g.fillText(`TRÙM CUỐI ĐANG TỚI... ${Math.ceil(warn / 60)}`, 240, 274);
+        g.restore();
+      }
+      // ===== ÂM THANH: tự tạo bằng Web Audio, không cần file =====
+      let audio = null,
+        muted = false;
+      const lastPlay = {};
+      // Trình duyệt chỉ cho phát tiếng sau khi người chơi bấm hoặc chạm
+      function unlockAudio() {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audio = audio || new AC();
+        if (audio.state !== "running") audio.resume();
+      }
+      ["pointerdown", "pointerup", "keydown"].forEach((ev) =>
+        addEventListener(ev, unlockAudio, true),
+      );
+      // một nốt trượt từ tần số f1 đến f2
+      function tone(f1, f2, dur, type = "square", vol = 0.1, delay = 0) {
+        const t = audio.currentTime + delay,
+          o = audio.createOscillator(),
+          v = audio.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(f1, t);
+        o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+        v.gain.setValueAtTime(vol, t);
+        v.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        o.connect(v).connect(audio.destination);
+        o.start(t);
+        o.stop(t + dur);
+      }
+      // tiếng ồn lọc trầm, dùng cho nổ và lửa
+      function noise(dur, vol, cutoff) {
+        const n = Math.floor(audio.sampleRate * dur),
+          buf = audio.createBuffer(1, n, audio.sampleRate),
+          data = buf.getChannelData(0);
+        for (let i = 0; i < n; i++)
+          data[i] = (Math.random() * 2 - 1) * (1 - i / n);
+        const src = audio.createBufferSource(),
+          low = audio.createBiquadFilter(),
+          v = audio.createGain();
+        src.buffer = buf;
+        low.type = "lowpass";
+        low.frequency.value = cutoff;
+        v.gain.value = vol;
+        src.connect(low).connect(v).connect(audio.destination);
+        src.start();
+      }
+      const notes = (list, step, type) =>
+        list.forEach((f, i) => tone(f, f, step * 1.5, type, 0.12, i * step));
+      const SOUNDS = {
+        shoot: () => tone(520, 110, 0.12),
+        enemy: () => tone(260, 80, 0.14, "square", 0.05),
+        boom: () => noise(0.45, 0.35, 700),
+        flame: () => noise(0.2, 0.18, 1400),
+        hurt: () => tone(180, 50, 0.25, "sawtooth", 0.2),
+        heal: () => notes([523, 659, 784], 0.08, "sine"),
+        triple: () => notes([440, 660, 880], 0.07, "square"),
+        q: () => tone(300, 1200, 0.25, "sawtooth", 0.1),
+        level: () => notes([523, 659, 784, 1047], 0.1, "triangle"),
+        win: () => notes([523, 523, 784, 659, 1047], 0.16, "triangle"),
+        lose: () => notes([392, 330, 262, 196], 0.22, "sawtooth"),
+        siren: () => {
+          for (let i = 0; i < 6; i++)
+            tone(
+              i % 2 ? 900 : 500,
+              i % 2 ? 500 : 900,
+              0.5,
+              "sawtooth",
+              0.12,
+              i * 0.5,
+            );
+        },
+      };
+      function sfx(name) {
+        if (muted || !audio || audio.state !== "running") return;
+        const now = performance.now();
+        if (now - (lastPlay[name] || 0) < (name === "flame" ? 150 : 60)) return; // tránh chồng tiếng
+        lastPlay[name] = now;
+        SOUNDS[name]();
+      }
+      // Nút loa và phím M để bật/tắt tiếng
+      function toggleMute() {
+        muted = !muted;
+        document.getElementById("mute").textContent = muted ? "🔇" : "🔊";
+      }
+      document.getElementById("mute").onclick = (e) => {
+        toggleMute();
+        e.currentTarget.blur(); // để phím cách không bấm lại nút này
+      };
+      addEventListener("keydown", (e) => {
+        if (e.code === "KeyM" && !e.repeat) toggleMute();
+      });
       // Vẽ toàn bộ khung hình
       function draw() {
         g.clearRect(0, 0, 480, 480);
@@ -1258,6 +1423,13 @@
           g.font = "bold 11px sans-serif";
           g.textAlign = "center";
           g.fillText("TRÙM CUỐI", 240, 40);
+        }
+        // Cảnh báo DANGER
+        if (warn > 0 && !over) drawDanger();
+        // Nhạc kết thúc, chỉ phát 1 lần
+        if (over && !me.endSound) {
+          me.endSound = true;
+          sfx(me.hp > 0 ? "win" : "lose");
         }
         // Màn hình thắng hoặc thua
         if (over) {
